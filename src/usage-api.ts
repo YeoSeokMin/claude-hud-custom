@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as https from 'https';
 import { execFileSync } from 'child_process';
-import type { UsageData } from './types.js';
+import type { StdinData, UsageData } from './types.js';
 import { createDebug } from './debug.js';
 
 export type { UsageData } from './types.js';
@@ -191,12 +191,68 @@ const defaultDeps: UsageApiDeps = {
 };
 
 /**
+ * Build usage data from Claude Code's native `rate_limits` payload (v2.1.x+).
+ *
+ * This is the preferred path: Claude Code already knows the 5h/7d numbers and
+ * hands them to the statusline on every render, so there is no HTTP request, no
+ * cache file, no lock file and therefore no 429 storm to work around.
+ *
+ * Returns null when the payload is absent (older Claude Code), so the caller can
+ * fall back to getUsage().
+ */
+export function getUsageFromStdin(
+  stdin: StdinData,
+  overrides: Partial<Pick<UsageApiDeps, 'homeDir' | 'now' | 'readKeychain'>> = {}
+): UsageData | null {
+  const limits = stdin.rate_limits;
+  if (!limits || (!limits.five_hour && !limits.seven_day)) {
+    return null;
+  }
+
+  const homeDir = (overrides.homeDir ?? defaultDeps.homeDir)();
+  const now = (overrides.now ?? defaultDeps.now)();
+  const readKeychain = overrides.readKeychain ?? defaultDeps.readKeychain;
+
+  return {
+    // Plan name isn't in the payload; read it locally (no network).
+    planName: getPlanNameFromCredentials(homeDir, now, readKeychain),
+    fiveHour: parseUtilization(limits.five_hour?.used_percentage),
+    sevenDay: parseUtilization(limits.seven_day?.used_percentage),
+    fiveHourResetAt: parseEpochSeconds(limits.five_hour?.resets_at),
+    sevenDayResetAt: parseEpochSeconds(limits.seven_day?.resets_at),
+    source: 'native',
+  };
+}
+
+/**
+ * Read the subscription plan name ('Max', 'Pro', ...) from local credentials.
+ * No network access - used by the native path, which only lacks the plan name.
+ */
+export function getPlanNameFromCredentials(
+  homeDir: string,
+  now: number,
+  readKeychain: UsageApiDeps['readKeychain'] = defaultDeps.readKeychain
+): string | null {
+  try {
+    const credentials = readCredentials(homeDir, now, readKeychain);
+    if (!credentials) return null;
+    return getPlanName(credentials.subscriptionType);
+  } catch (error) {
+    debug('getPlanNameFromCredentials failed:', error);
+    return null;
+  }
+}
+
+/**
  * Get OAuth usage data from Anthropic API.
+ *
+ * Legacy fallback for Claude Code versions that don't send `rate_limits` on
+ * stdin - prefer getUsageFromStdin().
+ *
  * Returns null if user is an API user (no OAuth credentials) or credentials are expired.
  * Returns { apiUnavailable: true, ... } if API call fails (to show warning in HUD).
  *
  * Uses file-based cache since HUD runs as a new process each render (~300ms).
- * Cache TTL: 60s for success, 15s for failures.
  */
 export async function getUsage(overrides: Partial<UsageApiDeps> = {}): Promise<UsageData | null> {
   const deps = { ...defaultDeps, ...overrides };
@@ -209,34 +265,43 @@ export async function getUsage(overrides: Partial<UsageApiDeps> = {}): Promise<U
     return cached;
   }
 
+  // Resolve credentials before touching the lock file. This is a local read, and
+  // bailing out here keeps a logged-out user from creating and deleting a lock
+  // file on every ~300ms render.
+  let accessToken: string;
+  let planName: string;
+  try {
+    const credentials = readCredentials(homeDir, now, deps.readKeychain);
+    if (!credentials) {
+      return null;
+    }
+    // API users have no subscription plan and therefore no usage limits to show.
+    const resolvedPlan = getPlanName(credentials.subscriptionType);
+    if (!resolvedPlan) {
+      return null;
+    }
+    accessToken = credentials.accessToken;
+    planName = resolvedPlan;
+  } catch (error) {
+    debug('Failed to resolve credentials:', error);
+    return null;
+  }
+
   // Cache expired - try to acquire fetch lock to prevent thundering herd.
   // Only one process fetches; others serve stale cache.
-  if (!tryAcquireFetchLock(homeDir, now)) {
+  const ownsLock = tryAcquireFetchLock(homeDir, now);
+  if (!ownsLock) {
     const stale = readStaleCache(homeDir);
     if (stale) {
       debug('Serving stale cache while another process fetches');
       return stale;
     }
-    // No stale cache available - first run, fall through to fetch
+    // Cold start with no cache at all: fetch anyway, but never release a lock we
+    // do not own - doing so would free the other process's lock and re-open the
+    // 429 storm this lock exists to prevent.
   }
 
   try {
-    const credentials = readCredentials(homeDir, now, deps.readKeychain);
-    if (!credentials) {
-      releaseFetchLock(homeDir);
-      return null;
-    }
-
-    const { accessToken, subscriptionType } = credentials;
-
-    // Determine plan name from subscriptionType
-    const planName = getPlanName(subscriptionType);
-    if (!planName) {
-      // API user, no usage limits to show
-      releaseFetchLock(homeDir);
-      return null;
-    }
-
     // Fetch usage from API
     const fetchResult = await deps.fetchApi(accessToken);
     if (!fetchResult.ok) {
@@ -248,12 +313,12 @@ export async function getUsage(overrides: Partial<UsageApiDeps> = {}): Promise<U
         fiveHourResetAt: null,
         sevenDayResetAt: null,
         apiUnavailable: true,
+        source: 'api',
       };
       if (fetchResult.rateLimited) {
         debug('Rate limited (429), backing off for', CACHE_RATE_LIMIT_TTL_MS / 1000, 'seconds');
       }
       writeCache(homeDir, failureResult, now, fetchResult.rateLimited);
-      releaseFetchLock(homeDir);
       return failureResult;
     }
 
@@ -273,17 +338,20 @@ export async function getUsage(overrides: Partial<UsageApiDeps> = {}): Promise<U
       sevenDay,
       fiveHourResetAt,
       sevenDayResetAt,
+      source: 'api',
     };
 
     // Write to file cache
     writeCache(homeDir, result, now);
-    releaseFetchLock(homeDir);
 
     return result;
   } catch (error) {
     debug('getUsage failed:', error);
-    releaseFetchLock(homeDir);
     return null;
+  } finally {
+    if (ownsLock) {
+      releaseFetchLock(homeDir);
+    }
   }
 }
 
@@ -472,6 +540,22 @@ function parseUtilization(value: number | undefined): number | null {
   if (value == null) return null;
   if (!Number.isFinite(value)) return null;  // Handles NaN and Infinity
   return Math.round(Math.max(0, Math.min(100, value)));
+}
+
+/**
+ * Parse a Unix timestamp in SECONDS (the unit Claude Code uses for
+ * `rate_limits.*.resets_at`) into a Date, returning null when unusable.
+ */
+function parseEpochSeconds(seconds: number | undefined): Date | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) {
+    return null;
+  }
+  const date = new Date(seconds * 1000);
+  if (isNaN(date.getTime())) {
+    debug('Invalid resets_at timestamp:', seconds);
+    return null;
+  }
+  return date;
 }
 
 /** Parse ISO date string safely, returning null for invalid dates */

@@ -35,8 +35,14 @@ Claude Code → stdin JSON → parse → render lines → stdout → Claude Code
 
 **Native from stdin JSON** (accurate, no estimation):
 - `model.display_name` - Current model
-- `context_window.current_usage` - Token counts
+- `effort.level` - Reasoning effort (`low`/`medium`/`high`/`xhigh`/`max`), absent on models without it
+- `thinking.enabled`, `fast_mode` - Model behaviour toggles
+- `context_window.total_input_tokens` - Token total the percentage is derived from
+- `context_window.current_usage` - Token counts (fallback when the total is absent)
 - `context_window.context_window_size` - Max context
+- `context_window.used_percentage` - Native context percentage
+- `rate_limits.five_hour` / `rate_limits.seven_day` - `used_percentage` + `resets_at`
+  (Unix seconds). Present since Claude Code 2.1.x
 - `transcript_path` - Path to session transcript
 
 **From transcript JSONL parsing**:
@@ -51,13 +57,18 @@ Claude Code → stdin JSON → parse → render lines → stdout → Claude Code
 - Hooks count from `~/.claude/settings.json` (hooks)
 - Rules count from CLAUDE.md files
 
-**From OAuth credentials** (`~/.claude/.credentials.json`, when `display.showUsage` enabled):
-- `claudeAiOauth.accessToken` - OAuth token for API calls
-- `claudeAiOauth.subscriptionType` - User's plan (Pro, Max, Team)
+**Usage limits** (when `display.showUsage` enabled) - native first:
+1. `stdin.rate_limits` (Claude Code 2.1.x+) - preferred. No network call, no cache,
+   no lock file, and therefore no 429 rate-limit storms. `usage-api.ts:getUsageFromStdin`
+2. `~/.claude/.credentials.json` → `claudeAiOauth.subscriptionType` for the plan name
+   (Pro/Max/Team), which the native payload does not carry. Local read, no network
+3. `api.anthropic.com/api/oauth/usage` - legacy fallback only for Claude Code versions
+   that don't send `rate_limits`. Needs `claudeAiOauth.accessToken`; file-cached
+   (3min success / 2min failure / 10min after a 429) and guarded by a fetch lock so
+   multiple Claude Code instances don't stampede the API
 
-**From Anthropic Usage API** (`api.anthropic.com/api/oauth/usage`):
-- 5-hour and 7-day usage percentages
-- Reset timestamps (cached 60s success, 15s failure)
+Note: the plan name (`Max`/`Pro`) is the *subscription tier*. It is constant by design
+and is not a model-performance indicator - that's `effort.level`.
 
 ### File Structure
 

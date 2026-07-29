@@ -8,8 +8,21 @@ export interface StdinData {
     id?: string;
     display_name?: string;
   };
+  /** Reasoning effort level (Claude Code v2.1.x+): 'low' | 'medium' | 'high' | 'xhigh' | 'max' */
+  effort?: {
+    level?: string;
+  };
+  /** Extended thinking toggle (Claude Code v2.1.x+) */
+  thinking?: {
+    enabled?: boolean;
+  };
+  /** Fast mode toggle (Claude Code v2.1.x+) */
+  fast_mode?: boolean;
   context_window?: {
     context_window_size?: number;
+    // Pre-summed token totals (Claude Code v2.1.x+) - matches used_percentage
+    total_input_tokens?: number;
+    total_output_tokens?: number;
     current_usage?: {
       input_tokens?: number;
       cache_creation_input_tokens?: number;
@@ -18,6 +31,15 @@ export interface StdinData {
     // Native percentage fields (Claude Code v2.1.6+)
     used_percentage?: number | null;
     remaining_percentage?: number | null;
+  };
+  /**
+   * Native rate limit data (Claude Code v2.1.x+).
+   * When present, no OAuth API call is needed - see usage-api.ts.
+   * `resets_at` is a Unix timestamp in SECONDS (not milliseconds).
+   */
+  rate_limits?: {
+    five_hour?: { used_percentage?: number; resets_at?: number };
+    seven_day?: { used_percentage?: number; resets_at?: number };
   };
 }
 
@@ -58,11 +80,21 @@ export interface UsageData {
   fiveHourResetAt: Date | null;
   sevenDayResetAt: Date | null;
   apiUnavailable?: boolean; // true if API call failed (user should check DEBUG logs)
+  source?: 'native' | 'api'; // where the numbers came from (debug aid)
 }
 
 /** Check if usage limit is reached (either window at 100%) */
 export function isLimitReached(data: UsageData): boolean {
   return data.fiveHour === 100 || data.sevenDay === 100;
+}
+
+/**
+ * True when we have at least one usable usage percentage to render.
+ * Deliberately not a type predicate: it also inspects field values, so narrowing
+ * the negative branch to `never` would be wrong.
+ */
+export function hasUsageNumbers(data: UsageData | null | undefined): boolean {
+  return !!data && !data.apiUnavailable && (data.fiveHour !== null || data.sevenDay !== null);
 }
 
 export interface TranscriptData {

@@ -24,12 +24,41 @@ export async function readStdin(): Promise<StdinData | null> {
 }
 
 export function getTotalTokens(stdin: StdinData): number {
+  // Prefer the pre-summed total (Claude Code v2.1.x+). This is the same number
+  // used_percentage is derived from, so the bar and the token readout agree.
+  // Without it the display can show "23% ... 0/1.0M" early in a session, because
+  // current_usage is still empty while used_percentage already counts the system
+  // prompt, tools and CLAUDE.md files.
+  const total = stdin.context_window?.total_input_tokens;
+  if (typeof total === 'number' && Number.isFinite(total) && total >= 0) {
+    return total;
+  }
+
   const usage = stdin.context_window?.current_usage;
   return (
     (usage?.input_tokens ?? 0) +
     (usage?.cache_creation_input_tokens ?? 0) +
     (usage?.cache_read_input_tokens ?? 0)
   );
+}
+
+/**
+ * Reasoning effort level (Claude Code v2.1.x+), e.g. 'low' | 'medium' | 'high' | 'xhigh' | 'max'.
+ * Absent for models that don't expose an effort setting.
+ */
+export function getEffortLevel(stdin: StdinData): string | null {
+  const level = stdin.effort?.level;
+  return typeof level === 'string' && level.length > 0 ? level : null;
+}
+
+/** Extended thinking toggle. Defaults to true when the field is absent (older versions). */
+export function isThinkingEnabled(stdin: StdinData): boolean {
+  return stdin.thinking?.enabled !== false;
+}
+
+/** Fast mode toggle. Defaults to false when the field is absent (older versions). */
+export function isFastMode(stdin: StdinData): boolean {
+  return stdin.fast_mode === true;
 }
 
 /**

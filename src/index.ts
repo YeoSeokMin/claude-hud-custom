@@ -3,10 +3,10 @@ import { parseTranscript } from './transcript.js';
 import { render } from './render/index.js';
 import { countConfigs } from './config-reader.js';
 import { getGitStatus } from './git.js';
-import { getUsage } from './usage-api.js';
+import { getUsage, getUsageFromStdin } from './usage-api.js';
 import { loadConfig } from './config.js';
 import { parseExtraCmdArg, runExtraCmd } from './extra-cmd.js';
-import type { RenderContext } from './types.js';
+import type { RenderContext, UsageData } from './types.js';
 import { fileURLToPath } from 'node:url';
 import { realpathSync } from 'node:fs';
 
@@ -16,6 +16,7 @@ export type MainDeps = {
   countConfigs: typeof countConfigs;
   getGitStatus: typeof getGitStatus;
   getUsage: typeof getUsage;
+  getUsageFromStdin: typeof getUsageFromStdin;
   loadConfig: typeof loadConfig;
   parseExtraCmdArg: typeof parseExtraCmdArg;
   runExtraCmd: typeof runExtraCmd;
@@ -31,6 +32,7 @@ export async function main(overrides: Partial<MainDeps> = {}): Promise<void> {
     countConfigs,
     getGitStatus,
     getUsage,
+    getUsageFromStdin,
     loadConfig,
     parseExtraCmdArg,
     runExtraCmd,
@@ -58,10 +60,13 @@ export async function main(overrides: Partial<MainDeps> = {}): Promise<void> {
       ? await deps.getGitStatus(stdin.cwd)
       : null;
 
-    // Only fetch usage if enabled in config (replaces env var requirement)
-    const usageData = config.display.showUsage !== false
-      ? await deps.getUsage()
-      : null;
+    // Usage: prefer the rate_limits Claude Code already sends on stdin (no
+    // network, always fresh). Only fall back to the OAuth API on older versions
+    // that don't send it.
+    let usageData: UsageData | null = null;
+    if (config.display.showUsage !== false) {
+      usageData = deps.getUsageFromStdin(stdin) ?? await deps.getUsage();
+    }
 
     const extraCmd = deps.parseExtraCmdArg();
     const extraLabel = extraCmd ? await deps.runExtraCmd(extraCmd) : null;

@@ -18,6 +18,8 @@ export interface HudConfig {
   };
   display: {
     showModel: boolean;
+    /** Reasoning effort level next to the model name (low/medium/high/xhigh/max) */
+    showEffort: boolean;
     showContextBar: boolean;
     showConfigCounts: boolean;
     showDuration: boolean;
@@ -45,6 +47,7 @@ export const DEFAULT_CONFIG: HudConfig = {
   },
   display: {
     showModel: true,
+    showEffort: true,
     showContextBar: true,
     showConfigCounts: true,
     showDuration: true,
@@ -137,6 +140,9 @@ function mergeConfig(userConfig: Partial<HudConfig>): HudConfig {
     showModel: typeof migrated.display?.showModel === 'boolean'
       ? migrated.display.showModel
       : DEFAULT_CONFIG.display.showModel,
+    showEffort: typeof migrated.display?.showEffort === 'boolean'
+      ? migrated.display.showEffort
+      : DEFAULT_CONFIG.display.showEffort,
     showContextBar: typeof migrated.display?.showContextBar === 'boolean'
       ? migrated.display.showContextBar
       : DEFAULT_CONFIG.display.showContextBar,

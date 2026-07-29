@@ -1,14 +1,19 @@
 import type { RenderContext } from '../types.js';
-import { isLimitReached } from '../types.js';
-import { getContextPercent, getBufferedPercent, getModelName, getTotalTokens } from '../stdin.js';
-import { redBar, cyan, dim, magenta, red, yellow, getContextColor, greenBar, blueBar, RESET } from './colors.js';
+import { hasUsageNumbers } from '../types.js';
+import {
+  getBufferedPercent,
+  getModelName,
+  getTotalTokens,
+  getEffortLevel,
+  isThinkingEnabled,
+  isFastMode,
+} from '../stdin.js';
+import { redBar, cyan, dim, yellow, getContextColor, greenBar, blueBar, RESET } from './colors.js';
 import path from 'node:path';
-
-const DEBUG = process.env.DEBUG?.includes('claude-hud') || process.env.DEBUG === '*';
 
 /**
  * Renders the session lines.
- * Line 1: [Model | Plan] Tokens (Duration)
+ * Line 1: [Model | Effort | Plan] Project
  * Line 2-4: 컨텍스트/5시간/주간 세로 정렬
  */
 export function renderSessionLine(ctx: RenderContext): string {
@@ -21,8 +26,28 @@ export function renderSessionLine(ctx: RenderContext): string {
   const currentTokens = getTotalTokens(ctx.stdin);
   const tokenDisplay = `${formatTokens(currentTokens)}/${formatTokens(contextSize)}`;
 
+  // planName is the subscription tier ('Max'/'Pro') and never changes with model
+  // settings - the effort level is the part that tracks model performance.
   const planName = display?.showUsage !== false ? ctx.usageData?.planName : undefined;
-  const modelDisplay = planName ? `${model} | ${planName}` : model;
+  const effort = getEffortLevel(ctx.stdin);
+  const segments = [model];
+  if (display?.showEffort !== false && effort) {
+    segments.push(effort);
+  }
+  if (planName) {
+    segments.push(planName);
+  }
+  const modelDisplay = segments.join(' | ');
+
+  // Toggles that change model behaviour but aren't visible anywhere else
+  const flags: string[] = [];
+  if (isFastMode(ctx.stdin)) {
+    flags.push(yellow('⚡'));
+  }
+  if (!isThinkingEnabled(ctx.stdin)) {
+    flags.push(dim('사고끔'));
+  }
+  const flagSuffix = flags.length > 0 ? ` ${flags.join(' ')}` : '';
 
   // Format duration in Korean
   const durationKorean = formatDurationKorean(ctx.sessionDuration);
@@ -30,8 +55,8 @@ export function renderSessionLine(ctx: RenderContext): string {
   // LINE 1: Model + Project
   const projectName = ctx.stdin.cwd ? path.basename(ctx.stdin.cwd) : '';
   const line1 = projectName
-    ? `${cyan(`[${modelDisplay}]`)} ${projectName}`
-    : `${cyan(`[${modelDisplay}]`)}`;
+    ? `${cyan(`[${modelDisplay}]`)}${flagSuffix} ${projectName}`
+    : `${cyan(`[${modelDisplay}]`)}${flagSuffix}`;
 
   const lines: string[] = [line1];
 
@@ -47,10 +72,13 @@ export function renderSessionLine(ctx: RenderContext): string {
   lines.push(`${contextLabel} ${contextPct} ${contextBar} ${dim(tokenDisplay)} ${dim(durationKorean)}${contextWarning}`);
 
   // LINE 3-4: 5시간/주간 한도 (RGB: Green/Blue)
-  if (ctx.usageData?.planName && !ctx.usageData.apiUnavailable) {
+  // Gate on the numbers, not on planName: the native rate_limits payload has the
+  // percentages even when the plan name can't be read from local credentials.
+  const usage = ctx.usageData;
+  if (usage && hasUsageNumbers(usage)) {
     // 5시간 한도 (Green)
-    const fiveHour = ctx.usageData.fiveHour ?? 0;
-    const fiveHourReset = formatResetTimeKorean(ctx.usageData.fiveHourResetAt);
+    const fiveHour = usage.fiveHour ?? 0;
+    const fiveHourReset = formatResetTimeKorean(usage.fiveHourResetAt);
     const fiveHourBar = greenBar(fiveHour);
     const resetText5h = fiveHourReset ? ` ${dim(fiveHourReset)}` : '';
     const fiveHourLabel = padLabel('5시간', LABEL_WIDTH);
@@ -58,14 +86,14 @@ export function renderSessionLine(ctx: RenderContext): string {
     lines.push(`${fiveHourLabel} ${fiveHourPct} ${fiveHourBar}${resetText5h}`);
 
     // 주간 한도 (Blue)
-    const sevenDay = ctx.usageData.sevenDay ?? 0;
+    const sevenDay = usage.sevenDay ?? 0;
     const sevenDayBar = blueBar(sevenDay);
-    const sevenDayReset = formatResetTimeKorean(ctx.usageData.sevenDayResetAt);
+    const sevenDayReset = formatResetTimeKorean(usage.sevenDayResetAt);
     const resetText7d = sevenDayReset ? ` ${dim(sevenDayReset)}` : '';
     const sevenDayLabel = padLabel('주간', LABEL_WIDTH);
     const sevenDayPct = padPercent(sevenDay, PERCENT_WIDTH);
     lines.push(`${sevenDayLabel} ${sevenDayPct} ${sevenDayBar}${resetText7d}`);
-  } else if (ctx.usageData?.apiUnavailable) {
+  } else if (usage?.apiUnavailable) {
     lines.push(yellow(`사용량 API 불가`));
   }
 
@@ -123,26 +151,4 @@ function formatTokens(n: number): string {
     return `${(n / 1000).toFixed(0)}k`;
   }
   return n.toString();
-}
-
-function formatUsagePercent(percent: number | null): string {
-  if (percent === null) {
-    return dim('--');
-  }
-  const color = getContextColor(percent);
-  return `${color}${percent}%${RESET}`;
-}
-
-function formatResetTime(resetAt: Date | null): string {
-  if (!resetAt) return '';
-  const now = new Date();
-  const diffMs = resetAt.getTime() - now.getTime();
-  if (diffMs <= 0) return '';
-
-  const diffMins = Math.ceil(diffMs / 60000);
-  if (diffMins < 60) return `${diffMins}m`;
-
-  const hours = Math.floor(diffMins / 60);
-  const mins = diffMins % 60;
-  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
