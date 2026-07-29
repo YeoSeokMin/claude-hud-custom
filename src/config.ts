@@ -2,14 +2,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 
-export type LineLayoutType = 'compact' | 'expanded';
-
 export type AutocompactBufferMode = 'enabled' | 'disabled';
 
 export interface HudConfig {
-  lineLayout: LineLayoutType;
   showSeparators: boolean;
-  pathLevels: 1 | 2 | 3;
   gitStatus: {
     enabled: boolean;
     showDirty: boolean;
@@ -21,59 +17,44 @@ export interface HudConfig {
     /** Reasoning effort level next to the model name (low/medium/high/xhigh/max) */
     showEffort: boolean;
     showContextBar: boolean;
-    showConfigCounts: boolean;
     showDuration: boolean;
     showTokenBreakdown: boolean;
+    /** Plan badge (MAX5/PRO) and the 5시간/주간 limit lines */
     showUsage: boolean;
-    usageBarEnabled: boolean;
     showTools: boolean;
     showAgents: boolean;
     showTodos: boolean;
     autocompactBuffer: AutocompactBufferMode;
-    usageThreshold: number;
-    environmentThreshold: number;
   };
 }
 
 export const DEFAULT_CONFIG: HudConfig = {
-  lineLayout: 'expanded',
   showSeparators: false,
-  pathLevels: 1,
   gitStatus: {
     enabled: true,
     showDirty: true,
-    showAheadBehind: false,
-    showFileStats: false,
+    // Both default to true: the statusline has always rendered them, and these
+    // flags are now actually honored rather than ignored.
+    showAheadBehind: true,
+    showFileStats: true,
   },
   display: {
     showModel: true,
     showEffort: true,
     showContextBar: true,
-    showConfigCounts: true,
     showDuration: true,
     showTokenBreakdown: true,
     showUsage: true,
-    usageBarEnabled: true,
     showTools: true,
     showAgents: true,
     showTodos: true,
     autocompactBuffer: 'enabled',
-    usageThreshold: 0,
-    environmentThreshold: 0,
   },
 };
 
 export function getConfigPath(): string {
   const homeDir = os.homedir();
   return path.join(homeDir, '.claude', 'plugins', 'claude-hud', 'config.json');
-}
-
-function validatePathLevels(value: unknown): value is 1 | 2 | 3 {
-  return value === 1 || value === 2 || value === 3;
-}
-
-function validateLineLayout(value: unknown): value is LineLayoutType {
-  return value === 'compact' || value === 'expanded';
 }
 
 function validateAutocompactBuffer(value: unknown): value is AutocompactBufferMode {
@@ -87,39 +68,21 @@ interface LegacyConfig {
 function migrateConfig(userConfig: Partial<HudConfig> & LegacyConfig): Partial<HudConfig> {
   const migrated = { ...userConfig } as Partial<HudConfig> & LegacyConfig;
 
-  if ('layout' in userConfig && !('lineLayout' in userConfig)) {
-    if (userConfig.layout === 'separators') {
-      migrated.lineLayout = 'compact';
-      migrated.showSeparators = true;
-    } else {
-      migrated.lineLayout = 'compact';
-      migrated.showSeparators = false;
-    }
+  // Legacy `layout: 'separators'` only ever meant "draw separator lines".
+  if ('layout' in userConfig && !('showSeparators' in userConfig)) {
+    migrated.showSeparators = userConfig.layout === 'separators';
     delete migrated.layout;
   }
 
   return migrated;
 }
 
-function validateThreshold(value: unknown, max = 100): number {
-  if (typeof value !== 'number') return 0;
-  return Math.max(0, Math.min(max, value));
-}
-
 function mergeConfig(userConfig: Partial<HudConfig>): HudConfig {
   const migrated = migrateConfig(userConfig);
-
-  const lineLayout = validateLineLayout(migrated.lineLayout)
-    ? migrated.lineLayout
-    : DEFAULT_CONFIG.lineLayout;
 
   const showSeparators = typeof migrated.showSeparators === 'boolean'
     ? migrated.showSeparators
     : DEFAULT_CONFIG.showSeparators;
-
-  const pathLevels = validatePathLevels(migrated.pathLevels)
-    ? migrated.pathLevels
-    : DEFAULT_CONFIG.pathLevels;
 
   const gitStatus = {
     enabled: typeof migrated.gitStatus?.enabled === 'boolean'
@@ -146,9 +109,6 @@ function mergeConfig(userConfig: Partial<HudConfig>): HudConfig {
     showContextBar: typeof migrated.display?.showContextBar === 'boolean'
       ? migrated.display.showContextBar
       : DEFAULT_CONFIG.display.showContextBar,
-    showConfigCounts: typeof migrated.display?.showConfigCounts === 'boolean'
-      ? migrated.display.showConfigCounts
-      : DEFAULT_CONFIG.display.showConfigCounts,
     showDuration: typeof migrated.display?.showDuration === 'boolean'
       ? migrated.display.showDuration
       : DEFAULT_CONFIG.display.showDuration,
@@ -158,9 +118,6 @@ function mergeConfig(userConfig: Partial<HudConfig>): HudConfig {
     showUsage: typeof migrated.display?.showUsage === 'boolean'
       ? migrated.display.showUsage
       : DEFAULT_CONFIG.display.showUsage,
-    usageBarEnabled: typeof migrated.display?.usageBarEnabled === 'boolean'
-      ? migrated.display.usageBarEnabled
-      : DEFAULT_CONFIG.display.usageBarEnabled,
     showTools: typeof migrated.display?.showTools === 'boolean'
       ? migrated.display.showTools
       : DEFAULT_CONFIG.display.showTools,
@@ -173,11 +130,9 @@ function mergeConfig(userConfig: Partial<HudConfig>): HudConfig {
     autocompactBuffer: validateAutocompactBuffer(migrated.display?.autocompactBuffer)
       ? migrated.display.autocompactBuffer
       : DEFAULT_CONFIG.display.autocompactBuffer,
-    usageThreshold: validateThreshold(migrated.display?.usageThreshold, 100),
-    environmentThreshold: validateThreshold(migrated.display?.environmentThreshold, 100),
   };
 
-  return { lineLayout, showSeparators, pathLevels, gitStatus, display };
+  return { showSeparators, gitStatus, display };
 }
 
 export async function loadConfig(): Promise<HudConfig> {

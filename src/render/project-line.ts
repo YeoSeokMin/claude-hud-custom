@@ -7,24 +7,27 @@ import { cyan, magenta, yellow, green, dim } from './colors.js';
  */
 export function renderProjectLine(ctx: RenderContext): string | null {
   const parts: string[] = [];
+  const gitConfig = ctx.config?.gitStatus;
 
   // Git branch + status (프로젝트명은 session-line에서 표시)
   if (ctx.gitStatus) {
     const { branch, isDirty, ahead, behind, fileStats } = ctx.gitStatus;
     let gitPart = `git:(${magenta(branch)}`;
-    if (isDirty) gitPart += yellow('*');
+    if (isDirty && gitConfig?.showDirty !== false) gitPart += yellow('*');
     gitPart += ')';
 
     // Ahead/behind indicators
     const indicators: string[] = [];
-    if (ahead > 0) indicators.push(`${green('^')}${ahead}`);
-    if (behind > 0) indicators.push(`${yellow('v')}${behind}`);
+    if (gitConfig?.showAheadBehind !== false) {
+      if (ahead > 0) indicators.push(`${green('^')}${ahead}`);
+      if (behind > 0) indicators.push(`${yellow('v')}${behind}`);
+    }
     if (indicators.length > 0) {
       gitPart += ` ${indicators.join(' ')}`;
     }
 
     // File change stats: +added ~modified -deleted ?untracked
-    if (fileStats) {
+    if (fileStats && gitConfig?.showFileStats !== false) {
       const statsArr: string[] = [];
       if (fileStats.added > 0) statsArr.push(green(`+${fileStats.added}`));
       if (fileStats.modified > 0) statsArr.push(yellow(`~${fileStats.modified}`));
@@ -45,9 +48,11 @@ export function renderProjectLine(ctx: RenderContext): string | null {
   }
 
   // Todos summary
-  const todosInfo = getTodosSummary(ctx);
-  if (todosInfo) {
-    parts.push(todosInfo);
+  if (ctx.config?.display?.showTodos !== false) {
+    const todosInfo = getTodosSummary(ctx);
+    if (todosInfo) {
+      parts.push(todosInfo);
+    }
   }
 
   if (parts.length === 0) {

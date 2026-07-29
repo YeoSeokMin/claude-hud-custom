@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { formatSessionDuration, main } from '../dist/index.js';
 
 test('formatSessionDuration returns empty string without session start', () => {
@@ -72,7 +73,9 @@ test('index entrypoint runs when executed directly', async () => {
 
   try {
     const moduleUrl = new URL('../dist/index.js', import.meta.url);
-    process.argv[1] = new URL(moduleUrl).pathname;
+    // fileURLToPath, not .pathname: on Windows .pathname yields '/C:/...' which
+    // never matches the real path the entrypoint guard compares against.
+    process.argv[1] = fileURLToPath(moduleUrl);
     Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
     console.log = (...args) => logs.push(args.join(' '));
     await import(`${moduleUrl}?entry=${Date.now()}`);

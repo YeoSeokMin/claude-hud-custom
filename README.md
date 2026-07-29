@@ -101,28 +101,24 @@ Windows 예시:
 
 ```json
 {
-  "lineLayout": "compact",
   "showSeparators": false,
-  "pathLevels": 1,
   "gitStatus": {
     "enabled": true,
     "showDirty": true,
-    "showAheadBehind": false,
-    "showFileStats": false
+    "showAheadBehind": true,
+    "showFileStats": true
   },
   "display": {
     "showModel": true,
+    "showEffort": true,
     "showContextBar": true,
-    "showConfigCounts": true,
     "showDuration": true,
     "showUsage": true,
-    "usageBarEnabled": true,
     "showTokenBreakdown": true,
     "showTools": true,
     "showAgents": true,
     "showTodos": true,
-    "usageThreshold": 0,
-    "environmentThreshold": 0
+    "autocompactBuffer": "enabled"
   }
 }
 ```
@@ -131,30 +127,34 @@ Windows 예시:
 
 | 옵션 | 타입 | 기본값 | 설명 |
 |------|------|--------|------|
-| `lineLayout` | string | `expanded` | 레이아웃: `compact` 또는 `expanded` |
 | `showSeparators` | boolean | false | 구분선 표시 |
-| `pathLevels` | 1-3 | 1 | 프로젝트 경로에 표시할 디렉토리 단계 수 |
 | `gitStatus.enabled` | boolean | true | Git 브랜치 표시 |
 | `gitStatus.showDirty` | boolean | true | 커밋되지 않은 변경사항 `*` 표시 |
-| `gitStatus.showAheadBehind` | boolean | false | 리모트 대비 `↑N ↓N` 표시 |
-| `gitStatus.showFileStats` | boolean | false | 파일 변경 카운트 `!M +A ✘D ?U` 표시 |
-| `display.showModel` | boolean | true | 모델 이름 `[Opus]` 표시 |
+| `gitStatus.showAheadBehind` | boolean | true | 리모트 대비 `^N vN` 표시 |
+| `gitStatus.showFileStats` | boolean | true | 파일 변경 카운트 `+A ~M -D ?U` 표시 |
+| `display.showModel` | boolean | true | 모델 이름 `[Opus 5]` 표시 |
+| `display.showEffort` | boolean | true | 추론 강도 `[Opus 5 \| xhigh]` 표시 |
 | `display.showContextBar` | boolean | true | 컨텍스트 바 `████░░░░░░` 표시 |
-| `display.showConfigCounts` | boolean | true | CLAUDE.md, rules, MCP, hooks 카운트 표시 |
 | `display.showDuration` | boolean | true | 세션 지속 시간 표시 |
-| `display.showUsage` | boolean | true | 사용량 제한 표시 (Pro/Max/Team 전용) |
-| `display.usageBarEnabled` | boolean | true | 사용량을 바 형태로 표시 |
-| `display.showTokenBreakdown` | boolean | true | 높은 컨텍스트(85%+)에서 토큰 상세 표시 |
+| `display.showUsage` | boolean | true | 플랜 배지(`MAX5`)와 5시간/주간 한도 표시 |
+| `display.showTokenBreakdown` | boolean | true | 높은 컨텍스트(85%+)에서 `(입력:, 캐시:)` 표시 |
 | `display.showTools` | boolean | true | 도구 활동 라인 표시 |
 | `display.showAgents` | boolean | true | 에이전트 활동 라인 표시 |
 | `display.showTodos` | boolean | true | 할 일 진행 상황 표시 |
+| `display.autocompactBuffer` | string | `enabled` | `disabled`면 autocompact 버퍼를 뺀 원본 % 표시 |
 
 ## HUD 표시 예시
 
 ### 세션 정보
 ```
-[Opus | Max] █████░░░░░ 45% | my-project git:(main) | 2 CLAUDE.md | 5h: 25% | ⏱️ 5m
+[Opus 5 (1M context) | xhigh] MAX5 my-project
+컨텍스트   9% █░░░░░░░░░ 85k/1.0M 12분
+5시간      3% ░░░░░░░░░░ 4시간 46분
+주간      25% ███░░░░░░░ 1일 7시간 56분
 ```
+
+`MAX5` = 구독 플랜(Max 5x). 모델 설정과 무관하게 고정이며, 모델 성능을 나타내는
+값은 괄호 안의 추론 강도(`xhigh`)입니다.
 
 ### 도구 활동
 ```

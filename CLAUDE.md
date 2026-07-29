@@ -83,28 +83,37 @@ src/
 ├── usage-api.ts       # Fetch usage from Anthropic API
 ├── types.ts           # TypeScript interfaces
 └── render/
-    ├── index.ts       # Main render coordinator
-    ├── session-line.ts   # Line 1: model, context, project, git, usage
-    ├── tools-line.ts     # Line 2: tool activity
-    ├── agents-line.ts    # Line 3: agent status
-    ├── todos-line.ts     # Line 4: todo progress
+    ├── index.ts          # Main render coordinator
+    ├── session-line.ts   # Header block: model/effort/plan + 컨텍스트/5시간/주간
+    ├── project-line.ts   # Git + MCP + todos (one combined line)
+    ├── tools-line.ts     # Tool activity
+    ├── agents-line.ts    # Agent status
     └── colors.ts         # ANSI color helpers
 ```
 
 ### Output Format
 
 ```
-[Opus | Pro] █████░░░░░ 45% | my-project git:(main) | 2 CLAUDE.md | 5h: 25% | ⏱️ 5m
+[Opus 5 (1M context) | xhigh] MAX5 my-project
+컨텍스트   9% █░░░░░░░░░ 85k/1.0M 12분
+5시간      3% ░░░░░░░░░░ 4시간 46분
+주간      25% ███░░░░░░░ 1일 7시간 56분
+git:(main*) ~3 | MCP: github | > 할일 2/5
 ◐ Edit: auth.ts | ✓ Read ×3 | ✓ Grep ×2
 ◐ explore [haiku]: Finding auth code (2m 15s)
-▸ Fix authentication bug (2/5)
 ```
 
-Lines are conditionally shown:
-- Line 1 (session): Always shown
-- Line 2 (tools): Shown if any tools used
-- Line 3 (agents): Shown only if agents active
-- Line 4 (todos): Shown only if todos exist
+Header block (always shown):
+- Model + reasoning effort in the bracket, plan badge in green outside it,
+  then the project name. `⚡` marks fast mode, `사고끔` marks thinking disabled
+- 컨텍스트 (red bar), then 5시간 (green) / 주간 (blue) when usage data exists
+
+Activity lines are conditional: project line when git/MCP/todos exist, tools when
+tools were used, agents only while agents are active.
+
+Alignment note: `render()` replaces every space with NBSP (` `) before
+printing, because Claude Code collapses runs of plain spaces and would otherwise
+break the vertical column alignment.
 
 ### Context Thresholds
 

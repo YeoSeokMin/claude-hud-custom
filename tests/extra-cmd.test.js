@@ -98,8 +98,12 @@ test('parseExtraCmdArg handles command with spaces and quotes', () => {
 // runExtraCmd() tests
 // ============================================================================
 
+// `echo '...'` is POSIX-only: cmd.exe does not treat single quotes as quoting, so
+// these use `node -e` to emit output portably on both shells.
+const emit = (expr) => `node -e "process.stdout.write(${expr})"`;
+
 test('runExtraCmd returns label from valid JSON output', async () => {
-  const result = await runExtraCmd('echo \'{"label": "test"}\'');
+  const result = await runExtraCmd(emit("JSON.stringify({label:'test'})"));
   assert.equal(result, 'test');
 });
 
@@ -119,14 +123,14 @@ test('runExtraCmd returns null for JSON with non-string label', async () => {
 });
 
 test('runExtraCmd truncates long labels with ellipsis', async () => {
-  const longLabel = 'a'.repeat(60);
-  const result = await runExtraCmd(`echo '{"label": "${longLabel}"}'`);
+  const result = await runExtraCmd(emit("JSON.stringify({label:'a'.repeat(60)})"));
   assert.equal(result?.length, 50);
   assert.ok(result?.endsWith('…'));
 });
 
 test('runExtraCmd sanitizes output containing escape sequences', async () => {
-  const result = await runExtraCmd('echo \'{"label": "\\u001b[31mRed\\u001b[0m"}\'');
+  const esc = 'String.fromCharCode(27)';
+  const result = await runExtraCmd(emit(`JSON.stringify({label: ${esc}+'[31mRed'+${esc}+'[0m'})`));
   assert.equal(result, 'Red');
 });
 
@@ -164,6 +168,6 @@ test('runExtraCmd handles null JSON', async () => {
 });
 
 test('runExtraCmd handles valid JSON with extra whitespace', async () => {
-  const result = await runExtraCmd('echo \'  { "label": "trimmed" }  \'');
+  const result = await runExtraCmd(emit("'  ' + JSON.stringify({label:'trimmed'}) + '  '"));
   assert.equal(result, 'trimmed');
 });

@@ -1,5 +1,5 @@
-[Opus] █████░░░░░ 45%
-my-project
+[Opus] my-project
+컨텍스트  45% █████░░░░░ 45k/200k 0분
+> 할일 1/2
 ◐ Edit: .../authentication.ts | ✓ Read ×1
 ✓ explore [haiku]: Finding auth code (<1s)
-▸ Add tests (1/2)

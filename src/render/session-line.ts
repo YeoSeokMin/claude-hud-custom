@@ -1,6 +1,7 @@
-import type { RenderContext } from '../types.js';
+import type { RenderContext, UsageData } from '../types.js';
 import { hasUsageNumbers } from '../types.js';
 import {
+  getContextPercent,
   getBufferedPercent,
   getModelName,
   getTotalTokens,
@@ -8,36 +9,40 @@ import {
   isThinkingEnabled,
   isFastMode,
 } from '../stdin.js';
-import { redBar, cyan, dim, yellow, getContextColor, greenBar, blueBar, RESET } from './colors.js';
+import { redBar, cyan, dim, green, yellow, getContextColor, greenBar, blueBar, RESET } from './colors.js';
 import path from 'node:path';
 
 /**
  * Renders the session lines.
- * Line 1: [Model | Effort | Plan] Project
+ * Line 1: [Model | Effort] PLAN Project
  * Line 2-4: 컨텍스트/5시간/주간 세로 정렬
  */
 export function renderSessionLine(ctx: RenderContext): string {
   const model = getModelName(ctx.stdin);
-  const bufferedPercent = getBufferedPercent(ctx.stdin);
   const display = ctx.config?.display;
+
+  const autocompactMode = display?.autocompactBuffer ?? 'enabled';
+  const contextPercent = autocompactMode === 'disabled'
+    ? getContextPercent(ctx.stdin)
+    : getBufferedPercent(ctx.stdin);
 
   // Token usage display (캐시 포함 총 토큰)
   const contextSize = ctx.stdin.context_window?.context_window_size ?? 200000;
   const currentTokens = getTotalTokens(ctx.stdin);
   const tokenDisplay = `${formatTokens(currentTokens)}/${formatTokens(contextSize)}`;
 
-  // planName is the subscription tier ('Max'/'Pro') and never changes with model
-  // settings - the effort level is the part that tracks model performance.
-  const planName = display?.showUsage !== false ? ctx.usageData?.planName : undefined;
+  // Bracket holds what the model actually is: name + reasoning effort.
   const effort = getEffortLevel(ctx.stdin);
   const segments = [model];
   if (display?.showEffort !== false && effort) {
     segments.push(effort);
   }
-  if (planName) {
-    segments.push(planName);
-  }
   const modelDisplay = segments.join(' | ');
+
+  // Plan sits outside the bracket in green: it's the subscription tier
+  // ('MAX5' = Max 5x) and is constant regardless of model settings.
+  const planLabel = display?.showUsage !== false ? formatPlanLabel(ctx.usageData) : null;
+  const planSuffix = planLabel ? ` ${green(planLabel)}` : '';
 
   // Toggles that change model behaviour but aren't visible anywhere else
   const flags: string[] = [];
@@ -52,11 +57,12 @@ export function renderSessionLine(ctx: RenderContext): string {
   // Format duration in Korean
   const durationKorean = formatDurationKorean(ctx.sessionDuration);
 
-  // LINE 1: Model + Project
+  // LINE 1: Model + Plan + Project
   const projectName = ctx.stdin.cwd ? path.basename(ctx.stdin.cwd) : '';
-  const line1 = projectName
-    ? `${cyan(`[${modelDisplay}]`)}${flagSuffix} ${projectName}`
-    : `${cyan(`[${modelDisplay}]`)}${flagSuffix}`;
+  const modelPart = display?.showModel !== false ? cyan(`[${modelDisplay}]`) : '';
+  const line1 = [`${modelPart}${planSuffix}${flagSuffix}`.trim(), projectName]
+    .filter((part) => part.length > 0)
+    .join(' ');
 
   const lines: string[] = [line1];
 
@@ -65,11 +71,32 @@ export function renderSessionLine(ctx: RenderContext): string {
   const PERCENT_WIDTH = 3;
 
   // LINE 2: 컨텍스트 + 토큰 + 시간 (Red)
-  const contextBar = redBar(bufferedPercent);
   const contextLabel = padLabel('컨텍스트', LABEL_WIDTH);
-  const contextPct = padPercent(bufferedPercent, PERCENT_WIDTH);
+  const contextPct = padPercent(contextPercent, PERCENT_WIDTH);
   const contextWarning = currentTokens >= 100000 ? ' ⚠️' : '';
-  lines.push(`${contextLabel} ${contextPct} ${contextBar} ${dim(tokenDisplay)} ${dim(durationKorean)}${contextWarning}`);
+  const contextParts = [contextLabel, contextPct];
+  if (display?.showContextBar !== false) {
+    contextParts.push(redBar(contextPercent));
+  }
+  contextParts.push(dim(tokenDisplay));
+  if (display?.showDuration !== false) {
+    contextParts.push(dim(durationKorean));
+  }
+  let contextLine = `${contextParts.join(' ')}${contextWarning}`;
+
+  // Token breakdown once the window is nearly full - tells you whether the
+  // pressure is fresh input or accumulated cache.
+  if (display?.showTokenBreakdown !== false && contextPercent >= 85) {
+    const usageTokens = ctx.stdin.context_window?.current_usage;
+    if (usageTokens) {
+      const input = formatTokens(usageTokens.input_tokens ?? 0);
+      const cache = formatTokens(
+        (usageTokens.cache_creation_input_tokens ?? 0) + (usageTokens.cache_read_input_tokens ?? 0)
+      );
+      contextLine += dim(` (입력: ${input}, 캐시: ${cache})`);
+    }
+  }
+  lines.push(contextLine);
 
   // LINE 3-4: 5시간/주간 한도 (RGB: Green/Blue)
   // Gate on the numbers, not on planName: the native rate_limits payload has the
@@ -141,6 +168,15 @@ function formatResetTimeKorean(resetAt: Date | null): string {
 
   if (parts.length === 0) return '1분 미만';
   return parts.join(' ');
+}
+
+/**
+ * Statusline plan badge: 'Max' + tier '5' -> 'MAX5', 'Pro' (no tier) -> 'PRO'.
+ * Returns null for API users, who have no subscription limits to label.
+ */
+function formatPlanLabel(usage: UsageData | null | undefined): string | null {
+  if (!usage?.planName) return null;
+  return `${usage.planName.toUpperCase()}${usage.planTier ?? ''}`;
 }
 
 function formatTokens(n: number): string {

@@ -75,6 +75,8 @@ export interface UsageWindow {
 
 export interface UsageData {
   planName: string | null;  // 'Max', 'Pro', or null for API users
+  /** Plan multiplier from rateLimitTier, e.g. '5' for Max 5x, '20' for Max 20x */
+  planTier?: string | null;
   fiveHour: number | null;  // 0-100 percentage, null if unavailable
   sevenDay: number | null;  // 0-100 percentage, null if unavailable
   fiveHourResetAt: Date | null;

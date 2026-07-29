@@ -3,12 +3,6 @@ import { renderSessionLine } from './session-line.js';
 import { renderToolsLine } from './tools-line.js';
 import { renderAgentsLine } from './agents-line.js';
 import { renderProjectLine } from './project-line.js';
-import {
-  renderIdentityLine,
-  renderProjectLine as renderProjectLineExpanded,
-  renderEnvironmentLine,
-  renderUsageLine,
-} from './lines/index.js';
 import { dim, RESET } from './colors.js';
 
 function visualLength(str: string): number {
@@ -47,7 +41,7 @@ function collectActivityLines(ctx: RenderContext): string[] {
   return activityLines;
 }
 
-function renderCompact(ctx: RenderContext): string[] {
+function renderHeaderLines(ctx: RenderContext): string[] {
   const lines: string[] = [];
 
   const sessionLine = renderSessionLine(ctx);
@@ -58,42 +52,10 @@ function renderCompact(ctx: RenderContext): string[] {
   return lines;
 }
 
-function renderExpanded(ctx: RenderContext): string[] {
-  const lines: string[] = [];
-
-  const identityLine = renderIdentityLine(ctx);
-  if (identityLine) {
-    lines.push(identityLine);
-  }
-
-  const projectLine = renderProjectLine(ctx);
-  if (projectLine) {
-    lines.push(projectLine);
-  }
-
-  const environmentLine = renderEnvironmentLine(ctx);
-  if (environmentLine) {
-    lines.push(environmentLine);
-  }
-
-  // Only show separate usage line when usageBarEnabled is false
-  // When true, usage is rendered inline with identity line
-  const usageBarEnabled = ctx.config?.display?.usageBarEnabled ?? true;
-  if (!usageBarEnabled) {
-    const usageLine = renderUsageLine(ctx);
-    if (usageLine) {
-      lines.push(usageLine);
-    }
-  }
-
-  return lines;
-}
-
 export function render(ctx: RenderContext): void {
   const showSeparators = ctx.config?.showSeparators ?? false;
 
-  // 항상 새로운 2줄 형식 사용
-  const headerLines = renderCompact(ctx);
+  const headerLines = renderHeaderLines(ctx);
 
   const activityLines = collectActivityLines(ctx);
 

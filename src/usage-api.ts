@@ -175,12 +175,20 @@ type FetchResult =
   | { ok: true; data: UsageApiResponse }
   | { ok: false; rateLimited: boolean };
 
+/** OAuth credentials resolved from the keychain or the credentials file */
+type Credentials = {
+  accessToken: string;
+  subscriptionType: string;
+  /** e.g. 'default_claude_max_5x' - carries the plan multiplier */
+  rateLimitTier?: string;
+};
+
 // Dependency injection for testing
 export type UsageApiDeps = {
   homeDir: () => string;
   fetchApi: (accessToken: string) => Promise<FetchResult>;
   now: () => number;
-  readKeychain: (now: number, homeDir: string) => { accessToken: string; subscriptionType: string } | null;
+  readKeychain: (now: number, homeDir: string) => Credentials | null;
 };
 
 const defaultDeps: UsageApiDeps = {
@@ -213,9 +221,12 @@ export function getUsageFromStdin(
   const now = (overrides.now ?? defaultDeps.now)();
   const readKeychain = overrides.readKeychain ?? defaultDeps.readKeychain;
 
+  // Plan info isn't in the payload; read it locally (no network).
+  const plan = getPlanFromCredentials(homeDir, now, readKeychain);
+
   return {
-    // Plan name isn't in the payload; read it locally (no network).
-    planName: getPlanNameFromCredentials(homeDir, now, readKeychain),
+    planName: plan.planName,
+    planTier: plan.planTier,
     fiveHour: parseUtilization(limits.five_hour?.used_percentage),
     sevenDay: parseUtilization(limits.seven_day?.used_percentage),
     fiveHourResetAt: parseEpochSeconds(limits.five_hour?.resets_at),
@@ -225,21 +236,24 @@ export function getUsageFromStdin(
 }
 
 /**
- * Read the subscription plan name ('Max', 'Pro', ...) from local credentials.
- * No network access - used by the native path, which only lacks the plan name.
+ * Read the subscription plan ('Max' + '5' for Max 5x) from local credentials.
+ * No network access - used by the native path, which only lacks the plan info.
  */
-export function getPlanNameFromCredentials(
+export function getPlanFromCredentials(
   homeDir: string,
   now: number,
   readKeychain: UsageApiDeps['readKeychain'] = defaultDeps.readKeychain
-): string | null {
+): { planName: string | null; planTier: string | null } {
   try {
     const credentials = readCredentials(homeDir, now, readKeychain);
-    if (!credentials) return null;
-    return getPlanName(credentials.subscriptionType);
+    if (!credentials) return { planName: null, planTier: null };
+    return {
+      planName: getPlanName(credentials.subscriptionType),
+      planTier: parsePlanTier(credentials.rateLimitTier),
+    };
   } catch (error) {
-    debug('getPlanNameFromCredentials failed:', error);
-    return null;
+    debug('getPlanFromCredentials failed:', error);
+    return { planName: null, planTier: null };
   }
 }
 
@@ -270,6 +284,7 @@ export async function getUsage(overrides: Partial<UsageApiDeps> = {}): Promise<U
   // file on every ~300ms render.
   let accessToken: string;
   let planName: string;
+  let planTier: string | null;
   try {
     const credentials = readCredentials(homeDir, now, deps.readKeychain);
     if (!credentials) {
@@ -282,6 +297,7 @@ export async function getUsage(overrides: Partial<UsageApiDeps> = {}): Promise<U
     }
     accessToken = credentials.accessToken;
     planName = resolvedPlan;
+    planTier = parsePlanTier(credentials.rateLimitTier);
   } catch (error) {
     debug('Failed to resolve credentials:', error);
     return null;
@@ -308,6 +324,7 @@ export async function getUsage(overrides: Partial<UsageApiDeps> = {}): Promise<U
       // API call failed, cache the failure to prevent retry storms
       const failureResult: UsageData = {
         planName,
+        planTier,
         fiveHour: null,
         sevenDay: null,
         fiveHourResetAt: null,
@@ -334,6 +351,7 @@ export async function getUsage(overrides: Partial<UsageApiDeps> = {}): Promise<U
 
     const result: UsageData = {
       planName,
+      planTier,
       fiveHour,
       sevenDay,
       fiveHourResetAt,
@@ -401,7 +419,7 @@ function recordKeychainFailure(homeDir: string, now: number): void {
  *
  * Security: Uses execFileSync with absolute path to avoid shell injection and PATH hijacking.
  */
-function readKeychainCredentials(now: number, homeDir: string): { accessToken: string; subscriptionType: string } | null {
+function readKeychainCredentials(now: number, homeDir: string): Credentials | null {
   // Only available on macOS
   if (process.platform !== 'darwin') {
     return null;
@@ -442,7 +460,7 @@ function readKeychainCredentials(now: number, homeDir: string): { accessToken: s
  * Read credentials from file (legacy method).
  * Older versions of Claude Code stored credentials in ~/.claude/.credentials.json
  */
-function readFileCredentials(homeDir: string, now: number): { accessToken: string; subscriptionType: string } | null {
+function readFileCredentials(homeDir: string, now: number): Credentials | null {
   const credentialsPath = path.join(homeDir, '.claude', '.credentials.json');
 
   if (!fs.existsSync(credentialsPath)) {
@@ -462,9 +480,10 @@ function readFileCredentials(homeDir: string, now: number): { accessToken: strin
 /**
  * Parse and validate credentials data from either Keychain or file.
  */
-function parseCredentialsData(data: CredentialsFile, now: number): { accessToken: string; subscriptionType: string } | null {
+function parseCredentialsData(data: CredentialsFile, now: number): Credentials | null {
   const accessToken = data.claudeAiOauth?.accessToken;
   const subscriptionType = data.claudeAiOauth?.subscriptionType ?? '';
+  const rateLimitTier = data.claudeAiOauth?.rateLimitTier;
 
   if (!accessToken) {
     return null;
@@ -478,7 +497,7 @@ function parseCredentialsData(data: CredentialsFile, now: number): { accessToken
     return null;
   }
 
-  return { accessToken, subscriptionType };
+  return { accessToken, subscriptionType, ...(rateLimitTier && { rateLimitTier }) };
 }
 
 /**
@@ -486,13 +505,14 @@ function parseCredentialsData(data: CredentialsFile, now: number): { accessToken
  * then falling back to file-based credentials (older versions).
  *
  * Token priority: Keychain token is authoritative (Claude Code 2.x stores current token there).
- * SubscriptionType: Can be supplemented from file if keychain lacks it (display-only field).
+ * SubscriptionType/rateLimitTier: Can be supplemented from file if keychain lacks them
+ * (display-only fields).
  */
 function readCredentials(
   homeDir: string,
   now: number,
-  readKeychain: (now: number, homeDir: string) => { accessToken: string; subscriptionType: string } | null
-): { accessToken: string; subscriptionType: string } | null {
+  readKeychain: (now: number, homeDir: string) => Credentials | null
+): Credentials | null {
   // Try macOS Keychain first (Claude Code 2.x)
   const keychainCreds = readKeychain(now, homeDir);
   if (keychainCreds) {
@@ -507,6 +527,7 @@ function readCredentials(
       return {
         accessToken: keychainCreds.accessToken,
         subscriptionType: fileCreds.subscriptionType,
+        ...(fileCreds.rateLimitTier && { rateLimitTier: fileCreds.rateLimitTier }),
       };
     }
     // No subscriptionType available - use keychain token anyway
@@ -533,6 +554,16 @@ function getPlanName(subscriptionType: string): string | null {
   if (!subscriptionType || lower.includes('api')) return null;
   // Unknown subscription type - show it capitalized
   return subscriptionType.charAt(0).toUpperCase() + subscriptionType.slice(1);
+}
+
+/**
+ * Extract the plan multiplier from `rateLimitTier`.
+ * 'default_claude_max_5x' -> '5', 'default_claude_max_20x' -> '20'.
+ * Returns null for tiers without a multiplier (e.g. plain Pro).
+ */
+function parsePlanTier(rateLimitTier: string | undefined): string | null {
+  if (!rateLimitTier) return null;
+  return rateLimitTier.match(/_(\d+)x(?![a-z0-9])/i)?.[1] ?? null;
 }
 
 /** Parse utilization value, clamping to 0-100 and handling NaN/Infinity */

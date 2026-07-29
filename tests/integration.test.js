@@ -38,7 +38,10 @@ test('CLI renders expected output for a basic transcript', async () => {
       cwd: path.resolve(process.cwd()),
       input: stdin,
       encoding: 'utf8',
-      env: { ...process.env, HOME: homeDir },
+      // USERPROFILE too: os.homedir() ignores HOME on Windows, and without it the
+      // run picks up the real ~/.claude (config + credentials) and stops being
+      // deterministic.
+      env: { ...process.env, HOME: homeDir, USERPROFILE: homeDir },
     });
 
     assert.equal(result.status, 0, result.stderr || 'non-zero exit');

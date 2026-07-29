@@ -185,21 +185,24 @@ Technical documentation for agents who need to understand, modify, or debug Clau
       Calls each line renderer and outputs to stdout.
       Conditionally shows lines based on data presence.
     </file>
-    <file name="session-line.ts" purpose="Line 1: Session info">
-      Renders: [Model | Plan] █████░░░░░ 45% | project git:(branch) | 2 CLAUDE.md | 5h: 25% | ⏱️ 5m
+    <file name="session-line.ts" purpose="Header block">
+      Renders the model bracket with reasoning effort, the green plan badge, then
+      the 컨텍스트 / 5시간 / 주간 rows:
+      [Opus 5 (1M context) | xhigh] MAX5 project
+      컨텍스트   9% █░░░░░░░░░ 85k/1.0M 12분
       Context bar colors: green (&lt;70%), yellow (70-85%), red (&gt;85%).
     </file>
-    <file name="tools-line.ts" purpose="Line 2: Tool activity">
+    <file name="project-line.ts" purpose="Git + MCP + todos">
+      Renders: git:(main*) ~3 | MCP: github | &gt; 할일 2/5
+      Combines git status, MCP server names and todo progress on one line.
+    </file>
+    <file name="tools-line.ts" purpose="Tool activity">
       Renders: ◐ Edit: auth.ts | ✓ Read ×3 | ✓ Grep ×2
       Shows running tools with spinner, completed tools aggregated.
     </file>
-    <file name="agents-line.ts" purpose="Line 3: Agent status">
+    <file name="agents-line.ts" purpose="Agent status">
       Renders: ◐ explore [haiku]: Finding auth code (2m 15s)
       Shows agent type, model, description, elapsed time.
-    </file>
-    <file name="todos-line.ts" purpose="Line 4: Todo progress">
-      Renders: ▸ Fix authentication bug (2/5)
-      Shows current in_progress task and completion count.
     </file>
     <file name="colors.ts" purpose="ANSI color helpers">
       Functions: green(), yellow(), red(), dim(), bold(), reset().
@@ -210,16 +213,19 @@ Technical documentation for agents who need to understand, modify, or debug Clau
 
 <output_format>
   <line number="1" name="session" always_shown="true">
-    [Model | Plan] █████░░░░░ 45% | project git:(branch) | 2 CLAUDE.md | 5h: 25% | ⏱️ 5m
+    [Opus 5 (1M context) | xhigh] MAX5 project
+    컨텍스트   9% █░░░░░░░░░ 85k/1.0M 12분
+    5시간      3% ░░░░░░░░░░ 4시간 46분
+    주간      25% ███░░░░░░░ 1일 7시간 56분
   </line>
-  <line number="2" name="tools" shown_if="any tools used">
+  <line number="2" name="project" shown_if="git, MCP or todos present">
+    git:(main*) ~3 | MCP: github | &gt; 할일 2/5
+  </line>
+  <line number="3" name="tools" shown_if="any tools used">
     ◐ Edit: auth.ts | ✓ Read ×3 | ✓ Grep ×2
   </line>
-  <line number="3" name="agents" shown_if="agents active">
+  <line number="4" name="agents" shown_if="agents active">
     ◐ explore [haiku]: Finding auth code (2m 15s)
-  </line>
-  <line number="4" name="todos" shown_if="todos exist">
-    ▸ Fix authentication bug (2/5)
   </line>
 </output_format>
 
